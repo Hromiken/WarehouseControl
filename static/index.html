@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Warehouse Control</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        input, select, button { margin: 4px; padding: 4px; }
+        table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+        th, td { border: 1px solid #ccc; padding: 6px; text-align: left; }
+        th { background: #eee; }
+        .hidden { display: none; }
+        .danger { color: red; }
+        pre { margin: 0; }
+    </style>
+</head>
+<body>
+
+<h2>🔐 Login</h2>
+<input id="username" placeholder="username" />
+<input id="password" type="password" placeholder="password" />
+<button onclick="login()">Login</button>
+
+<hr />
+
+<h2>📦 Items</h2>
+<div id="create-item" class="hidden">
+    <input id="new-name" placeholder="name" />
+    <input id="new-qty" type="number" placeholder="quantity" />
+    <input id="new-desc" placeholder="description" />
+    <button onclick="createItem()">Add item</button>
+</div>
+
+<table>
+    <thead>
+    <tr>
+        <th>ID</th>
+        <th>Name</th>
+        <th>Qty</th>
+        <th>Description</th>
+        <th>Actions</th>
+    </tr>
+    </thead>
+    <tbody id="items"></tbody>
+</table>
+
+<hr />
+
+<h2>🕘 Item History</h2>
+<div id="export-csv" class="hidden">
+    <button onclick="exportCSV()">Export CSV</button>
+</div>
+<table>
+    <thead>
+    <tr>
+        <th>Date</th>
+        <th>User</th>
+        <th>Action</th>
+        <th>Old</th>
+        <th>New</th>
+    </tr>
+    </thead>
+    <tbody id="history"></tbody>
+</table>
+
+<script>
+    let token = "";
+    let currentRole = "";
+
+    function authHeaders() {
+        return {
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json"
+        };
+    }
+
+    function parseJwt(token) {
+        try {
+            const base64Url = token.split('.')[1];
+            const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+            return JSON.parse(atob(base64));
+        } catch {
+            return {};
+        }
+    }
+
+    async function login() {
+        const res = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                username: document.getElementById("username").value,
+                password: document.getElementById("password").value
+            })
+        });
+
+        if (!res.ok) {
+            alert("Login failed");
+            return;
+        }
+
+        const data = await res.json();
+        token = data.result.token;
+        const payload = parseJwt(token);
+        currentRole = payload.role;
+
+        document.getElementById("create-item")
+            .classList.toggle("hidden", !["admin", "manager"].includes(currentRole));
+        document.getElementById("export-csv")
+            .classList.toggle("hidden", !["admin", "manager"].includes(currentRole));
+
+        await loadItems();
+    }
+
+    async function loadItems() {
+        const res = await fetch("/api/items", { headers: authHeaders() });
+        if (!res.ok) return;
+        const data = await res.json();
+        const tbody = document.getElementById("items");
+        tbody.innerHTML = "";
+
+        data.result.forEach(i => {
+            const tr = document.createElement("tr");
+            tr.innerHTML = `
+                <td>${i.id}</td>
+                <td><input value="${i.name}" /></td>
+                <td><input type="number" value="${i.quantity}" /></td>
+                <td><input value="${i.description || ""}" /></td>
+                <td></td>
+            `;
+            const inputs = tr.querySelectorAll("input");
+            const actions = tr.children[4];
+
+            const btnHistory = document.createElement("button");
+            btnHistory.textContent = "history";
+            btnHistory.onclick = () => loadHistory(i.id);
+            actions.appendChild(btnHistory);
+
+            if (["admin", "manager"].includes(currentRole)) {
+                const btnDelete = document.createElement("button");
+                btnDelete.textContent = "delete";
+                btnDelete.classList.add("danger");
+                btnDelete.onclick = () => { if (confirm("Delete item?")) deleteItem(i.id); };
+                actions.appendChild(btnDelete);
+
+                tr.onchange = () => {
+                    editItem(i.id, inputs[0].value, inputs[1].value, inputs[2].value);
+                };
+            } else {
+                inputs.forEach(input => input.disabled = true);
+            }
+
+            tbody.appendChild(tr);
+        });
+    }
+
+    async function createItem() {
+        const res = await fetch("/api/items", {
+            method: "POST",
+            headers: authHeaders(),
+            body: JSON.stringify({
+                name: document.getElementById("new-name").value,
+                quantity: Number(document.getElementById("new-qty").value),
+                description: document.getElementById("new-desc").value
+            })
+        });
+        if (res.ok) {
+            document.getElementById("new-name").value = "";
+            document.getElementById("new-qty").value = "";
+            document.getElementById("new-desc").value = "";
+            await loadItems();
+        } else alert("Create failed");
+    }
+
+    async function editItem(id, name, qty, desc) {
+        await fetch("/api/items/" + id, {
+            method: "PUT",
+            headers: authHeaders(),
+            body: JSON.stringify({ name, quantity: Number(qty), description: desc })
+        });
+    }
+
+    async function deleteItem(id) {
+        await fetch("/api/items/" + id, { method: "DELETE", headers: authHeaders() });
+        await loadItems();
+    }
+
+    async function loadHistory(itemID) {
+        if (!["admin", "manager"].includes(currentRole)) {
+            alert("No access to history");
+            return;
+        }
+
+        const res = await fetch(`/api/history/item/${itemID}/history`, { headers: authHeaders() });
+        if (!res.ok) return;
+        const data = await res.json();
+        const tbody = document.getElementById("history");
+        tbody.innerHTML = "";
+
+        for (const h of data.result) {
+            let username = "system";
+            if (h.user_id) {
+                const ures = await fetch(`/api/users/${h.user_id}`, { headers: authHeaders() });
+                if (ures.ok) {
+                    const udata = await ures.json();
+                    username = udata.result.username;
+                }
+            }
+            const tr = document.createElement("tr");
+            tr.innerHTML = `
+                <td>${new Date(h.created_at).toLocaleString()}</td>
+                <td>${username}</td>
+                <td>${h.action}</td>
+                <td><pre>${JSON.stringify(h.old_value, null, 2)}</pre></td>
+                <td><pre>${JSON.stringify(h.new_value, null, 2)}</pre></td>
+            `;
+            tbody.appendChild(tr);
+        }
+    }
+
+    function exportCSV() {
+        const rows = Array.from(document.querySelectorAll("#history tr"));
+        if (!rows.length) return alert("No history to export");
+
+        let csv = "";
+        rows.forEach(tr => {
+            const cols = Array.from(tr.children).map(td => '"' + td.innerText.replace(/"/g,'""') + '"');
+            csv += cols.join(",") + "\n";
+        });
+
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = "history.csv";
+        link.click();
+    }
+</script>
+
+</body>
+</html>

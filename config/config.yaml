@@ -1,0 +1,27 @@
+app:
+  name: "warehouse-control"
+  version: "1.0.0"
+
+logger:
+  log_level: "debug"
+
+database:
+  host: "postgres"
+  port: 5432
+  user: "postgres"
+  password: "1234"
+  db_name: "warehouse"
+  ssl_mode: "disable"
+  max_open_conns: 10
+  max_idle_conns: 5
+  conn_max_lifetime: "5m"
+  dsn: "postgres://postgres:1234@postgres:5432/warehouse?sslmode=disable"
+
+server:
+  addr: ":8091"
+  timeout: "5s"
+  idle_timeout: "5s"
+
+jwt:
+  secret: "super-secret-key"
+  ttl: "24h"
